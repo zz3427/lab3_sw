@@ -1,21 +1,7 @@
-/* * Device driver for the VGA video generator
+/*
+ * Device driver for the VGA ball generator
  *
  * A Platform device implemented using the misc subsystem
- *
- * Stephen A. Edwards
- * Columbia University
- *
- * References:
- * Linux source: Documentation/driver-model/platform.txt
- *               drivers/misc/arm-charlcd.c
- * http://www.linuxforu.com/tag/linux-device-drivers/
- * http://free-electrons.com/docs/
- *
- * "make" to build
- * insmod vga_ball.ko
- *
- * Check code style with
- * checkpatch.pl --file --no-tree vga_ball.c
  */
 
 #include <linux/module.h>
@@ -35,51 +21,46 @@
 
 #define DRIVER_NAME "vga_ball"
 
-/* Device registers */
-#define BG_RED(x) (x)
-#define BG_GREEN(x) ((x)+1)
-#define BG_BLUE(x) ((x)+2)
+/* Device registers: 16-bit words */
+#define BALL_X(x) (x)
+#define BALL_Y(x) ((x) + 2)
 
 /*
  * Information about our device
  */
 struct vga_ball_dev {
-	struct resource res; /* Resource: our registers */
-	void __iomem *virtbase; /* Where registers can be accessed in memory */
-        vga_ball_color_t background;
+	struct resource res;          /* Resource: our registers */
+	void __iomem *virtbase;       /* Where registers can be accessed in memory */
+	vga_ball_pos_t pos;           /* Last position written */
 } dev;
 
 /*
- * Write segments of a single digit
- * Assumes digit is in range and the device information has been set up
+ * Write ball position
  */
-static void write_background(vga_ball_color_t *background)
+static void write_position(vga_ball_pos_t *pos)
 {
-	iowrite8(background->red, BG_RED(dev.virtbase) );
-	iowrite8(background->green, BG_GREEN(dev.virtbase) );
-	iowrite8(background->blue, BG_BLUE(dev.virtbase) );
-	dev.background = *background;
+	iowrite16(pos->x, BALL_X(dev.virtbase));
+	iowrite16(pos->y, BALL_Y(dev.virtbase));
+	dev.pos = *pos;
 }
 
 /*
- * Handle ioctl() calls from userspace:
- * Read or write the segments on single digits.
- * Note extensive error checking of arguments
+ * Handle ioctl() calls from userspace
  */
 static long vga_ball_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
 	vga_ball_arg_t vla;
 
 	switch (cmd) {
-	case VGA_BALL_WRITE_BACKGROUND:
+	case VGA_BALL_WRITE_POSITION:
 		if (copy_from_user(&vla, (vga_ball_arg_t *) arg,
 				   sizeof(vga_ball_arg_t)))
 			return -EACCES;
-		write_background(&vla.background);
+		write_position(&vla.pos);
 		break;
 
-	case VGA_BALL_READ_BACKGROUND:
-	  	vla.background = dev.background;
+	case VGA_BALL_READ_POSITION:
+		vla.pos = dev.pos;
 		if (copy_to_user((vga_ball_arg_t *) arg, &vla,
 				 sizeof(vga_ball_arg_t)))
 			return -EACCES;
@@ -94,28 +75,29 @@ static long vga_ball_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 
 /* The operations our device knows how to do */
 static const struct file_operations vga_ball_fops = {
-	.owner		= THIS_MODULE,
+	.owner          = THIS_MODULE,
 	.unlocked_ioctl = vga_ball_ioctl,
 };
 
-/* Information about our device for the "misc" framework -- like a char dev */
+/* Information about our device for the "misc" framework */
 static struct miscdevice vga_ball_misc_device = {
-	.minor		= MISC_DYNAMIC_MINOR,
-	.name		= DRIVER_NAME,
-	.fops		= &vga_ball_fops,
+	.minor = MISC_DYNAMIC_MINOR,
+	.name  = DRIVER_NAME,
+	.fops  = &vga_ball_fops,
 };
 
 /*
- * Initialization code: get resources (registers) and display
- * a welcome message
+ * Initialization code: get resources and set a starting position
  */
 static int __init vga_ball_probe(struct platform_device *pdev)
 {
-        vga_ball_color_t beige = { 0xf9, 0xe4, 0xb7 };
+	vga_ball_pos_t center = { 320, 240 };
 	int ret;
 
 	/* Register ourselves as a misc device: creates /dev/vga_ball */
 	ret = misc_register(&vga_ball_misc_device);
+	if (ret)
+		return ret;
 
 	/* Get the address of our registers from the device tree */
 	ret = of_address_to_resource(pdev->dev.of_node, 0, &dev.res);
@@ -137,9 +119,9 @@ static int __init vga_ball_probe(struct platform_device *pdev)
 		ret = -ENOMEM;
 		goto out_release_mem_region;
 	}
-        
-	/* Set an initial color */
-        write_background(&beige);
+
+	/* Set initial position */
+	write_position(&center);
 
 	return 0;
 
@@ -170,12 +152,12 @@ MODULE_DEVICE_TABLE(of, vga_ball_of_match);
 
 /* Information for registering ourselves as a "platform" driver */
 static struct platform_driver vga_ball_driver = {
-	.driver	= {
-		.name	= DRIVER_NAME,
-		.owner	= THIS_MODULE,
+	.driver = {
+		.name           = DRIVER_NAME,
+		.owner          = THIS_MODULE,
 		.of_match_table = of_match_ptr(vga_ball_of_match),
 	},
-	.remove	= __exit_p(vga_ball_remove),
+	.remove = __exit_p(vga_ball_remove),
 };
 
 /* Called when the module is loaded: set things up */
@@ -185,7 +167,7 @@ static int __init vga_ball_init(void)
 	return platform_driver_probe(&vga_ball_driver, vga_ball_probe);
 }
 
-/* Calball when the module is unloaded: release resources */
+/* Called when the module is unloaded: release resources */
 static void __exit vga_ball_exit(void)
 {
 	platform_driver_unregister(&vga_ball_driver);
