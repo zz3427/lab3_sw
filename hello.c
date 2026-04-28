@@ -13,7 +13,7 @@
 
 int vga_ball_fd;
 
-void set_position(unsigned short x, unsigned short y)
+void set_position(unsigned int x, unsigned int y)
 {
     vga_ball_arg_t vla;
     vla.pos.x = x;
